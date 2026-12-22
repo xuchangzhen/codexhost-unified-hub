@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "统一 Agent 筛选与全局能力中心",
+    "description": "侧栏 Agent 筛选、跨 Agent 接力链聚合，以及跨设备/跨 Agent 的 Skills、MCP、Rules、Hooks、Plugins、Roles 统一管理与自动同步中心"
+  }
+}
