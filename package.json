@@ -1,6 +1,6 @@
 {
   "name": "codexhost-unified-hub",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "type": "module",
   "description": "统一工作区 Agent 筛选、跨 Agent 接力聚合与全局能力同步中心（支持 Windows / macOS / Linux）",
   "license": "LGPL-3.0-or-later",

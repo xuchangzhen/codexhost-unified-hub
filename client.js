@@ -1271,7 +1271,42 @@ window.__ModuleLoader__.load({
       return "本机";
     }
 
-    function AgentIcon({ agentId, size = 16 }) {
+    // Shared cache for CodexHost built-in `/harness-icons/presentation.json`
+    const harnessPresentationStore = (() => {
+      let state = { loaded: false, icons: {} };
+      let inFlight = null;
+      const listeners = new Set();
+      const notify = () => {
+        for (const fn of listeners) fn();
+      };
+      const load = () => {
+        if (state.loaded || inFlight) return;
+        inFlight = fetch("/harness-icons/presentation.json", { credentials: "same-origin" })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => {
+            if (data && typeof data === "object" && !Array.isArray(data)) {
+              state = { loaded: true, icons: data };
+              notify();
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            inFlight = null;
+          });
+      };
+      return {
+        subscribe(fn) {
+          listeners.add(fn);
+          load();
+          return () => listeners.delete(fn);
+        },
+        getSnapshot() {
+          return state;
+        },
+      };
+    })();
+
+    function FallbackAgentIcon({ agentId, size = 16 }) {
       const base = {
         width: size,
         height: size,
@@ -1426,6 +1461,82 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function AgentIcon({ agentId, peerId, size = 16 }) {
+      const presState = useSyncExternalStore(
+        harnessPresentationStore.subscribe,
+        harnessPresentationStore.getSnapshot,
+      );
+      const [imgStage, setImgStage] = useState(0);
+
+      useEffect(() => {
+        setImgStage(0);
+      }, [agentId, peerId]);
+
+      if (!agentId || agentId === "all") {
+        return h(FallbackAgentIcon, { agentId: "all", size });
+      }
+
+      const pres = presState.icons?.[agentId];
+      if (pres?.vector && Array.isArray(pres.vector.paths)) {
+        const { paths, color, viewBox } = pres.vector;
+        return h(
+          "svg",
+          {
+            width: size,
+            height: size,
+            viewBox: viewBox || "0 0 24 24",
+            "aria-hidden": "true",
+            focusable: "false",
+            style: { fill: color || "currentColor", flexShrink: 0, display: "block" },
+          },
+          paths.map((p, idx) =>
+            h("path", {
+              key: idx,
+              d: p.d,
+              fillRule: p.fillRule,
+              fill: p.fill,
+            }),
+          ),
+        );
+      }
+
+      // Stage 0: local CodexHost `/harness-icons/<id>`, Stage 1: remote peer icon (if any), Stage 2: built-in fallback
+      const candidateSrc =
+        imgStage === 0
+          ? `/harness-icons/${encodeURIComponent(agentId)}`
+          : imgStage === 1 && peerId
+            ? `/harness-icons/peer/${encodeURIComponent(peerId)}/${encodeURIComponent(agentId)}`
+            : null;
+
+      if (!candidateSrc) {
+        return h(FallbackAgentIcon, { agentId, size });
+      }
+
+      return h("img", {
+        src: candidateSrc,
+        alt: "",
+        "aria-hidden": "true",
+        width: size,
+        height: size,
+        draggable: false,
+        style: {
+          width: `${size}px`,
+          height: `${size}px`,
+          objectFit: "contain",
+          flexShrink: 0,
+          display: "block",
+          ...(pres?.borderRadius !== undefined ? { borderRadius: `${pres.borderRadius}%` } : {}),
+          ...(pres?.background ? { background: pres.background } : {}),
+          ...(pres?.paddingRatio
+            ? { boxSizing: "border-box", padding: Math.max(1, Math.round(size * pres.paddingRatio)) }
+            : {}),
+        },
+        onError: () => {
+          setImgStage((cur) => (cur === 0 && peerId ? 1 : 2));
+        },
+      });
+    }
+
     // ---- Goal 1 Component A: Sidebar Agent Filter + Workspace & Session Filtering ----
     function sessionMatchesAgentFilter(sid, sObj, hubState) {
       const targetAgent = hubState.filter.agent;
@@ -1458,10 +1569,11 @@ window.__ModuleLoader__.load({
         () => (workspacesList ? workspacesList.getSnapshot() : EMPTY_WS_SNAPSHOT),
       );
 
-      const { agents, hiddenHandoffCount } = useMemo(() => {
+      const { agents, hiddenHandoffCount, agentPeerIds } = useMemo(() => {
         const byId = sessSnap?.byId || {};
         const superseded = new Set(hubState.handoffs.supersededIds || []);
         const present = new Set();
+        const peerByAgent = {};
         let folded = 0;
 
         for (const [sid, sObj] of Object.entries(byId)) {
@@ -1472,6 +1584,10 @@ window.__ModuleLoader__.load({
           }
           const hId = extractSessionHarness(sObj);
           present.add(hId);
+          if (!peerByAgent[hId]) {
+            const m = /^web-remote:([^:]+):/u.exec(sid);
+            if (m?.[1]) peerByAgent[hId] = m[1];
+          }
           for (const p of hubState.handoffs.participantsByThreadId[sid] || []) {
             present.add(p);
           }
@@ -1484,7 +1600,7 @@ window.__ModuleLoader__.load({
         const preferred = ["codex", "antigravity", "deepseek-harness", "claude-code"];
         const others = [...present].filter((k) => !preferred.includes(k)).sort();
         const ordered = ["all", ...preferred.filter((k) => present.has(k)), ...others];
-        return { agents: ordered, hiddenHandoffCount: folded };
+        return { agents: ordered, hiddenHandoffCount: folded, agentPeerIds: peerByAgent };
       }, [sessSnap, wsSnap, hubState.filter.aggregateHandoffs, hubState.handoffs]);
 
       // Compute which sidebar Workspaces match the selected Agent filter
@@ -1654,7 +1770,7 @@ window.__ModuleLoader__.load({
                 onClick: () => store.setFilter({ agent: agentId }),
                 title: `按 Agent 筛选：${harnessLabel(agentId)}`,
               },
-              h(AgentIcon, { agentId, size: 16 }),
+              h(AgentIcon, { agentId, peerId: agentPeerIds[agentId], size: 16 }),
               h("span", { className: "ch-af-card-name" }, harnessLabel(agentId)),
             ),
           ),

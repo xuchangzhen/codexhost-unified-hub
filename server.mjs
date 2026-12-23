@@ -196,7 +196,7 @@ export function apply(ctx) {
         try {
           if (req.method === "GET" && pathname === "/hub/api/health") {
             const id = await hub.getLocalIdentity();
-            return sendJson(res, 200, { ok: true, plugin: name, version: "1.4.1", ...id });
+            return sendJson(res, 200, { ok: true, plugin: name, version: "1.4.2", ...id });
           }
 
           if (req.method === "GET" && pathname === "/hub/api/handoffs") {
